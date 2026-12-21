@@ -155,17 +155,21 @@ test('edad negativa o no numérica: pendiente, sin errores (antes rompía el cá
   assert.deepEqual(errors, []);
 });
 
-test('análisis de texto: nada puntúa hasta confirmar; el texto no se conserva', skip, async () => {
+test('análisis de texto: nada puntúa hasta confirmar; el texto no se conserva; HTML escapado', skip, async () => {
   const {page, errors} = await open();
-  await page.fill('#clinicalText', 'Paciente con sospecha de falta de adherencia y polimedicación con 6 principios activos. <img src=x onerror="window.__xss=1">');
-  await page.click('#extract');
-  await page.waitForSelector('[data-accept]');
+  await page.fill('.cmo-xp__text', 'Toma 6 medicamentos de forma crónica. Sospecha de mala adherencia. <img src=x onerror="window.__xss=1">');
+  await page.click('[data-xp="analyze"]');
+  await page.waitForSelector('[data-xp-row]');
   assert.equal(await page.textContent('#score'), '0/57', 'analizar no puntúa');
-  assert.equal(await page.inputValue('#clinicalText'), '');
+  assert.equal(await page.inputValue('.cmo-xp__text'), '');
   assert.equal(await page.evaluate(() => window.__xss), undefined);
-  await page.locator('[data-accept]').first().click();
+  assert.match(await page.textContent('[data-xp-row="polypharmacy"]'), /✔/);
+  assert.match(await page.textContent('[data-xp-row="adherenceSuspicion"]'), /✔/);
+  await page.click('[data-xp-accept="polypharmacy"]');
   assert.notEqual(await page.textContent('#score'), '0/57', 'confirmar incorpora y puntúa');
-  await page.locator('[data-reject]').first().click();
+  await page.click('[data-xp-revert="polypharmacy"]');
+  assert.equal(await page.textContent('#score'), '0/57', 'deshacer restituye el valor anterior');
+  await page.click('[data-xp-reject="adherenceSuspicion"]');
   assert.deepEqual(errors, []);
 });
 

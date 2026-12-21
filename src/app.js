@@ -3,7 +3,9 @@ import {
 	exportCase, importCase, normalizeCase, finalizeCase,
 	validateClinicalValue, MOTIVATION_GUIDANCE, OPPORTUNITY_GUIDANCE, MAX_SCORE
 } from './clinical.js';
-import { prestratify, detectIdentifiers } from './extractor.js';
+import { detectIdentifiers } from './extractor.js';
+import { mountExtractorPanel } from './cmo-ds/cmo-extractor-panel.js';
+import { adapter, withCase } from './extractor-adapter.js';
 import * as A from './assessment.js';
 import { createReport, reportToText, reportToHtml, toCsv, INTERVENTION_STATUSES } from './cmo-ds/cmo-report.js';
 import { reportToPdf } from './cmo-ds/cmo-pdf.js';
@@ -231,40 +233,17 @@ $('#exportAll').onclick = () => download(`siaf-cmo-pediatria-registros-${today()
 $('#mergeFiles').onchange = handleMergeFiles;
 $('#clear').onclick = () => { if (confirm('¿Borrar todos los casos guardados localmente?')) { clearCases(); renderSaved(); announce('Borrado completo realizado.'); } };
 
-$('#extract').onclick = () => {
-	const text = $('#clinicalText').value;
-	const identifiers = detectIdentifiers(text);
-	const warnBox = $('#identifierWarning');
-	if (identifiers.length) {
-		warnBox.hidden = false;
-		warnBox.innerHTML = `<strong>Aviso: se han detectado posibles identificadores en el texto.</strong> No se ha almacenado ni transmitido el texto. Revise y elimine estos datos antes de continuar: <ul>${identifiers.map(i => `<li>${i.type} (${i.count})</li>`).join('')}</ul>`;
-	} else {
-		warnBox.hidden = true;
-		warnBox.innerHTML = '';
-	}
-	const res = prestratify(text);
-	$('#clinicalText').value = '';
-	const relevant = res.filter(x => x.status !== 'no_mencionado');
-	$('#extractResults').innerHTML = relevant.length ? relevant.map((x, i) => {
-		const label = variableById(x.variableId)?.label || x.variableId;
-		const proposalLabel = x.variableId === 'age' ? `Edad ≈ ${x.years?.toFixed?.(1) ?? '?'} años` : (x.proposal === 'yes' ? 'Sí' : x.proposal === 'no' ? 'No' : 'Sin propuesta');
-		return `<div class="proposal" data-proposal-index="${i}"><b>${label}</b>: ${x.status} — propuesta: ${proposalLabel} (certeza: ${x.certainty})<br><small>«…${escapeHtml(x.fragment)}…»</small><br><em>${escapeHtml(x.rule)}</em><br>` +
-			(x.proposal !== 'pending' ? `<button type="button" data-accept="${x.variableId}" data-val="${x.proposal}" data-years="${x.years ?? ''}">Confirmar</button>` : '') +
-			`<button type="button" data-reject>Descartar</button><span class="proposal-state" aria-live="polite"></span></div>`;
-	}).join('') : 'Sin propuestas.';
-	document.querySelectorAll('[data-accept]').forEach(b => b.onclick = () => {
-		const box = b.closest('.proposal'), msg = box.querySelector('.proposal-state');
-		const years = b.dataset.years ? Number(b.dataset.years) : undefined;
-		const result = setClinicalVariable(b.dataset.accept, b.dataset.val, years);
-		if (result.ok) { box.classList.add('confirmed'); msg.textContent = ' Confirmada e incorporada al formulario.'; box.querySelectorAll('button').forEach(x => x.disabled = true); announce('Propuesta confirmada y trasladada al formulario.'); }
-		else { box.classList.add('error'); msg.textContent = ' ' + result.message; announce(result.message); }
-	});
-	document.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => {
-		const box = b.closest('.proposal');
-		box.classList.add('rejected'); box.querySelector('.proposal-state').textContent = ' Descartada.'; box.querySelectorAll('button').forEach(x => x.disabled = true);
-		announce('Propuesta descartada.');
-	});
-};
+const identifierBox = $('#identifierWarning');
+mountExtractorPanel($('#extractorPanel'), {
+	adapter, uncertaintyAdapter: withCase(calculate), referenceDate: today,
+	dimensionLabels: {demographic: 'Variables demográficas', clinical: 'Variables clínicas', pharmacotherapeutic: 'Variables farmacoterapéuticas', social: 'Variables sociofamiliares'},
+	optionsOf: id => { const v = variableById(id); if (!v) return null; return v.type === 'age' ? {type: 'number', min: 0, max: 18, step: 'any'} : {type: 'choice', options: [{value: 'yes', label: 'Sí'}, {value: 'no', label: 'No'}]}; },
+	get: id => id === 'age' ? (form.ageYears ?? '') : (form.values?.[id] && form.values[id] !== 'pending' ? form.values[id] : ''),
+	set: (id, value) => setClinicalVariable(id, value, id === 'age' ? Number(value) : undefined),
+	clear: id => { if (id === 'age') { form.ageYears = undefined; $('#ageYears').value = ''; } else { const vals = {...form.values}; delete vals[id]; form.values = vals; const c = document.querySelector(`[data-var="${CSS.escape(id)}"]`); if (c) c.value = 'pending'; } markDraft(); update(); },
+	confirmed: () => ({...Object.fromEntries(Object.entries(form.values || {}).filter(([, v]) => v && v !== 'pending')), ...(form.ageYears !== undefined ? {age: String(form.ageYears)} : {})}),
+	onText: text => { const ids = detectIdentifiers(text); identifierBox.hidden = !ids.length; identifierBox.innerHTML = ids.length ? `<strong>Aviso: se han detectado posibles identificadores en el texto.</strong> No se ha almacenado ni transmitido el texto. Revise y elimine estos datos antes de continuar: <ul>${ids.map(i => `<li>${escapeHtml(String(i.type))} (${escapeHtml(String(i.count))})</li>`).join('')}</ul>` : ''; }
+});
 
 $('#finish').onclick = () => finish(false);
 $('#finishProvisional').onclick = () => finish(true);
