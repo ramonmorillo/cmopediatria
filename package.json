@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
+    "eval:extractor": "node scripts/eval-extractor.js",
     "build": "node scripts/build.js",
     "test:e2e": "node --test tests/e2e/flow.e2e.mjs"
   },
