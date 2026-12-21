@@ -9,7 +9,6 @@
 <meta name="theme-color" content="#14203a">
 <link rel="stylesheet" href="src/styles.css">
 <link rel="stylesheet" href="src/cmo-ds/cmo-flow.css">
-<link rel="stylesheet" href="src/cmo-ds/cmo-extractor-panel.css">
 <link rel="stylesheet" href="src/cmo-visual.css">
 <script type="application/json" id="cmo-app-meta">
 {
@@ -28,7 +27,7 @@
 	"model": "Basado en el modelo CMO: Capacidad, Motivación y Oportunidad. Las adaptaciones del modelo CMO son propiedad de la Sociedad Española de Farmacia Hospitalaria (SEFH).",
 	"website": "https://ramonmorillo.es",
 	"copyright": null,
-	"designSystem": "0.4.0"
+	"designSystem": "0.3.0"
 }
 </script>
 <script type="module" src="src/cmo-ds/cmo-author-signature.js"></script>
@@ -132,8 +131,11 @@
 
 	<section class="panel">
 		<h2>Preestratificación automática local</h2>
+		<p>Analizador local, determinista y auditable, sin fetch/XMLHttpRequest, sin claves API y sin almacenamiento del texto pegado. Confirme individualmente cada propuesta: ninguna variable se modifica automáticamente.</p>
+		<textarea id="clinicalText" placeholder="Pegue texto clínico previamente desidentificado" aria-label="Texto clínico seudonimizado"></textarea>
+		<button type="button" id="extract">Analizar localmente</button>
 		<div id="identifierWarning" class="warning-box" hidden></div>
-		<div id="extractorPanel"></div>
+		<div id="extractResults"></div>
 	</section>
 
 	<section class="panel">
