@@ -7,11 +7,12 @@
  * Todo el contenido dinámico se escapa (protección frente a inyección de HTML).
  *
  * mountExtractorPanel(root, {
- *   adapter, uncertaintyAdapter?,          // adaptador del núcleo; uncertaintyAdapter = withCase(motor original) (opcional)
- *   optionsOf(id) → {type:'number',min,max} | {type:'choice',options:[{value,label}]} | null (variable no editable aquí),
- *   get(id) → valor actual del formulario ('' si no hay), set(id, valor) → {ok, message?}, clear(id),
+ *   adapter, uncertaintyAdapter?,          // adaptador del núcleo; uncertaintyAdapter = withCase(motor original) o función que lo devuelve (opcional)
+ *   optionsOf(id) → {type:'number',min,max,step?} | {type:'choice',options:[{value,label}]} | {type:'fixed'} (compuesta: requiere describe(id, valor); se incorpora tal cual) | null (no editable aquí),
+ *   get(id) → valor actual del formulario ('' si no hay; en variables 'fixed', su descripción), set(id, valor) → {ok, message?}, clear(id),
+ *   snapshot?(id) / restore?(id, instantánea) (opcionales; para deshacer variables compuestas),
  *   confirmed() → {id: valor} validados por el profesional (para la incertidumbre),
- *   referenceDate() → 'AAAA-MM-DD', onText?(texto) (comprobación previa; el texto se borra justo después), dimensionLabels?, onProvenance?(id, registro|null), ask?(title, message, label) → Promise<boolean>,
+ *   referenceDate() → 'AAAA-MM-DD', extractOptions?(texto) → opciones extra para extract() (p. ej. contexto del caso), onText?(texto) (comprobación previa; el texto se borra justo después), dimensionLabels?, onProvenance?(id, registro|null), ask?(title, message, label) → Promise<boolean>,
  *   labels?: {title, intro}
  * }) → {reset(), destroy()}
  */
@@ -37,8 +38,10 @@ export function mountExtractorPanel(root, cfg) {
   const $ = s => root.querySelector(s); const out = $('.cmo-xp__out'); const text = $('.cmo-xp__text');
   const defs = new Map(cfg.adapter.variables.map(v => [v.id, v]));
   const optionsOf = id => cfg.optionsOf(id) || null;
-  const labelOf = (id, value) => { const o = optionsOf(id); if (!o) return String(value ?? ''); if (o.type === 'number') return value === '' ? '' : `${value}`; return o.options.find(x => String(x.value) === String(value))?.label || ''; };
-  const proposed = v => (v.status === 'green' && v.value !== null && v.value !== undefined ? String(v.value) : '');
+  const labelOf = (id, value) => { const o = optionsOf(id); if (!o) return String(value ?? ''); if (o.type === 'fixed') return value === '' || value == null ? '' : cfg.describe(id, value); if (o.type === 'number') return value === '' ? '' : `${value}`; return o.options.find(x => String(x.value) === String(value))?.label || ''; };
+  const isFixed = id => optionsOf(id)?.type === 'fixed';
+  // Para variables compuestas (tipo 'fixed') la propuesta se muestra descrita y se incorpora tal cual (se corrige después en el formulario).
+  const proposed = v => (v.status === 'green' && v.value !== null && v.value !== undefined ? (isFixed(v.id) ? cfg.describe(v.id, v.value) : String(v.value)) : '');
 
   function evidenceHtml(p) {
     if (!p?.evidence) return '<span class="cmo-xp__muted">—</span>';
@@ -48,6 +51,7 @@ export function mountExtractorPanel(root, cfg) {
   function controlHtml(v, pre, disabled) {
     const o = optionsOf(v.id); if (!o) return '<span class="cmo-xp__muted">Se completa en la entrevista</span>';
     const dis = disabled ? ' disabled' : '';
+    if (o.type === 'fixed') return `<span class="cmo-xp__fixed" data-xp-value="${escapeHtml(v.id)}">${escapeHtml(pre) || '<span class="cmo-xp__muted">Sin propuesta firme: complete en el formulario</span>'}</span>`;
     if (o.type === 'number') return `<input type="number" class="cmo-xp__ctl" data-xp-value="${escapeHtml(v.id)}" min="${o.min ?? ''}" max="${o.max ?? ''}" step="${o.step ?? 1}" value="${escapeHtml(pre)}" aria-label="Valor propuesto para ${escapeHtml(v.label)}"${dis}>`;
     return `<select class="cmo-xp__ctl" data-xp-value="${escapeHtml(v.id)}" aria-label="Respuesta para ${escapeHtml(v.label)}"${dis}><option value="">— Sin valor —</option>${o.options.map(x => `<option value="${escapeHtml(x.value)}"${String(x.value) === pre ? ' selected' : ''}>${escapeHtml(x.label)}</option>`).join('')}</select>`;
   }
@@ -62,10 +66,10 @@ export function mountExtractorPanel(root, cfg) {
       ? `<span class="cmo-xp__decision cmo-xp__decision--${dec}">${dec === 'rejected' ? 'Descartada' : dec === 'edited' ? 'Confirmada (corregida)' : 'Confirmada'}</span> <button type="button" class="cmo-btn cmo-btn--secondary" data-xp-${dec === 'rejected' ? 'again' : 'revert'}="${escapeHtml(v.id)}">${dec === 'rejected' ? 'Revisar de nuevo' : 'Deshacer'}</button>`
       : (optionsOf(v.id) ? `<button type="button" class="cmo-btn" data-xp-accept="${escapeHtml(v.id)}" aria-label="Aceptar ${escapeHtml(v.label)}">Aceptar</button><button type="button" class="cmo-btn cmo-btn--secondary" data-xp-reject="${escapeHtml(v.id)}" aria-label="Rechazar ${escapeHtml(v.label)}">Rechazar</button>` : '');
     return `<tr class="cmo-xp__row cmo-xp__row--${status}${dec ? ' is-decided' : ''}" data-xp-row="${escapeHtml(v.id)}">
-      <th scope="row" data-label="Variable">${escapeHtml(v.label)}${cur !== '' ? `<small class="cmo-xp__muted">En formulario: ${escapeHtml(labelOf(v.id, cur) || cur)}</small>` : ''}${manual ? '<small class="cmo-xp__muted">Variable de valoración profesional / entrevista</small>' : ''}</th>
+      <th scope="row" data-label="Variable">${escapeHtml(v.label)}${cur !== '' ? `<small class="cmo-xp__muted">En formulario: ${escapeHtml(isFixed(v.id) ? cur : (labelOf(v.id, cur) || cur))}</small>` : ''}${manual ? '<small class="cmo-xp__muted">Variable de valoración profesional / entrevista</small>' : ''}</th>
       <td data-label="Respuesta sugerida">${controlHtml(v, pre, !!dec)}</td>
       <td data-label="Evidencia textual" class="cmo-xp__ev">${ev}</td>
-      <td data-label="Estado"><span class="cmo-xp__badge cmo-xp__badge--${status}"><span aria-hidden="true">${ICON[status]}</span> ${STATUS_TEXT[status]}</span><small class="cmo-xp__muted">${escapeHtml(reason)}</small>${q}</td>
+      <td data-label="Estado"><span class="cmo-xp__badge cmo-xp__badge--${status}"><span aria-hidden="true">${ICON[status]}</span> ${status === 'grey' && ex ? 'Mención no atribuible al paciente (familiar u otro contexto)' : STATUS_TEXT[status]}</span><small class="cmo-xp__muted">${escapeHtml(reason)}</small>${q}</td>
       <td data-label="Acción" class="cmo-xp__act">${actions}<span class="cmo-xp__msg" role="status"></span></td></tr>`;
   }
   function counts() {
@@ -77,8 +81,9 @@ export function mountExtractorPanel(root, cfg) {
     };
   }
   function uncertaintyHtml() {
-    if (!cfg.uncertaintyAdapter) return '';
-    let u; try { u = analyzeUncertainty(cfg.uncertaintyAdapter, cfg.confirmed()); } catch { return ''; }
+    const ua = typeof cfg.uncertaintyAdapter === 'function' ? cfg.uncertaintyAdapter() : cfg.uncertaintyAdapter;
+    if (!ua) return '';
+    let u; try { u = analyzeUncertainty(ua, cfg.confirmed()); } catch { return ''; }
     if (!u.reliable) return `<p class="cmo-xp__help"><strong>Efecto de lo pendiente sobre el nivel:</strong> no calculable de forma fiable todavía (demasiadas variables pendientes o información incompleta). Confirme más variables para obtenerlo.</p>`;
     const name = id => defs.get(id)?.label || id;
     return `<p class="cmo-xp__help"><strong>Efecto de lo pendiente sobre el nivel (algoritmo original):</strong> ${u.pending.length ? `${u.pending.length} variable(s) pendiente(s); niveles posibles: ${escapeHtml(u.levels.join(', '))}${u.decisive?.length ? `. Pueden modificar el nivel: ${escapeHtml(u.decisive.map(name).join(', '))}` : ''}` : 'sin variables pendientes'}. <small>No es una estratificación definitiva.</small></p>`;
@@ -102,11 +107,17 @@ export function mountExtractorPanel(root, cfg) {
       <div class="cmo-xp__bulk"><label class="cmo-xp__check"><input type="checkbox" data-xp="bulkbox"> He revisado la evidencia de las propuestas explícitas</label> <button type="button" class="cmo-btn" data-xp="bulk" disabled>Confirmar propuestas explícitas revisadas</button><p class="cmo-xp__help">Solo incorpora propuestas explícitas sin modificar y sin conflicto con datos ya registrados. Las dudosas, contradictorias, no atribuibles, manuales o sin información nunca se incorporan automáticamente.</p></div>`;
     refreshBulk();
     if (focusId) out.querySelector(`[data-xp-row="${CSS.escape(focusId)}"] select, [data-xp-row="${CSS.escape(focusId)}"] input, [data-xp-row="${CSS.escape(focusId)}"] button`)?.focus();
+    // Si la fila decidida quedó en un bloque plegado (no enfocable), el foco no debe caer al <body>: pasa a la siguiente fila pendiente o al resumen.
+    if (focusId && !root.contains(document.activeElement)) {
+      const next = out.querySelector('.cmo-xp__row:not([hidden]) [data-xp-accept]') || out.querySelector('.cmo-xp__summary');
+      if (next) { if (!next.matches('button, select, input')) next.setAttribute('tabindex', '-1'); next.focus(); }
+    }
   }
   const rowControl = id => out.querySelector(`[data-xp-value="${CSS.escape(id)}"]`);
   const bulkEligible = () => Object.values(st.result.variables).filter(v => {
     const sel = rowControl(v.id), cur = cfg.get(v.id) ?? '';
-    return v.status === 'green' && v.batchConfirmable && !st.decisions[v.id] && sel && String(sel.value) === proposed(v) && (cur === '' || String(cur) === proposed(v));
+    const val = isFixed(v.id) ? (sel?.textContent ?? '') : sel?.value;
+    return v.status === 'green' && v.batchConfirmable && !st.decisions[v.id] && sel && String(val) === proposed(v) && (cur === '' || String(cur) === proposed(v));
   });
   function refreshBulk() {
     const box = out.querySelector('[data-xp="bulkbox"]'), btn = out.querySelector('[data-xp="bulk"]'); if (!box || !btn) return;
@@ -116,23 +127,23 @@ export function mountExtractorPanel(root, cfg) {
 
   /** Incorpora la decisión del profesional; nunca sobrescribe un dato existente sin confirmación explícita. */
   async function accept(id, bulk) {
-    const v = st.result.variables[id], sel = rowControl(id), value = sel?.value ?? '';
+    const v = st.result.variables[id], sel = rowControl(id), fixed = isFixed(id), value = fixed ? (v.status === 'green' && v.value != null ? v.value : '') : (sel?.value ?? '');
     if (value === '') { rowMsg(id, 'Seleccione o escriba una respuesta, o rechace la fila.'); sel?.focus(); return false; }
     const cur = cfg.get(id) ?? '';
-    if (cur !== '' && String(cur) !== String(value)) {
+    if (cur !== '' && String(cur) !== String(fixed ? cfg.describe(id, value) : value)) {
       if (bulk) return false;
-      if (!await ask('Sustituir dato', `${v.label}: el formulario ya tiene «${labelOf(id, cur) || cur}». ¿Sustituirlo por «${labelOf(id, value) || value}»?`, 'Sustituir')) return false;
+      if (!await ask('Sustituir dato', `${v.label}: el formulario ya tiene «${fixed ? cur : (labelOf(id, cur) || cur)}». ¿Sustituirlo por «${labelOf(id, value) || value}»?`, 'Sustituir')) return false;
     }
-    st.prev[id] = cur;
+    st.prev[id] = cfg.snapshot ? cfg.snapshot(id) : cur;
     const r = cfg.set(id, value); if (!r || !r.ok) { rowMsg(id, r?.message || 'No se ha podido incorporar el valor.'); return false; }
-    const decision = v.status === 'green' && String(value) === proposed(v) ? 'confirmed' : 'edited';
+    const decision = v.status === 'green' && (fixed || String(value) === proposed(v)) ? 'confirmed' : 'edited';
     st.decisions[id] = decision;
     cfg.onProvenance?.(id, { source: 'extractor', engine: `CMO Clinical Extractor ${EXTRACTOR_VERSION}`, decision, rule: v.proposals[0]?.rule || '' });
     if (!bulk) render(id);
     return true;
   }
   function revert(id) {
-    const prev = st.prev[id] ?? ''; if (prev === '') cfg.clear(id); else cfg.set(id, prev);
+    const prev = st.prev[id] ?? ''; if (cfg.restore) cfg.restore(id, prev); else if (prev === '') cfg.clear(id); else cfg.set(id, prev);
     delete st.decisions[id]; cfg.onProvenance?.(id, null); render(id);
   }
 
@@ -142,7 +153,7 @@ export function mountExtractorPanel(root, cfg) {
     if (d.xp === 'analyze') {
       const t = text.value; if (!t.trim()) { text.focus(); return; }
       cfg.onText?.(t); // comprobaciones propias de la herramienta (p. ej. identificadores) ANTES de borrar el texto
-      const result = extract(t, cfg.adapter, { referenceDate: cfg.referenceDate() });
+      const result = extract(t, cfg.adapter, { referenceDate: cfg.referenceDate(), ...(cfg.extractOptions ? cfg.extractOptions(t) : {}) });
       text.value = ''; st = { result, decisions: {}, prev: {} }; render();
     } else if (d.xp === 'clear') {
       if (!await ask('Limpiar análisis', 'Se descartarán las propuestas y decisiones de esta revisión. Los datos ya incorporados al formulario NO se modifican.', 'Limpiar')) return;
